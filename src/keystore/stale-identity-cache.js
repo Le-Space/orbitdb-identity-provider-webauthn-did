@@ -20,10 +20,26 @@
  *
  * Where OrbitDB says no, an identity of this provider is checked again the way
  * an uncached one would be: the shape (`isIdentity`), the id signature over
- * the public key (`identities.verify`), and this provider's binding of the key
- * to the DID (`verifyIdentity`, the check GHSA-326j-4cc3-4rrg added). Other
- * providers' identities, and anything that fails those checks, stay refused.
+ * the public key, and this provider's binding of the key to the DID
+ * (`verifyIdentity`, the check GHSA-326j-4cc3-4rrg added). Other providers'
+ * identities, and anything that fails those checks, stay refused.
+ *
+ * The id signature is checked directly, not through `identities.verify`,
+ * because that goes through a second cache with the same flaw. @orbitdb/core's
+ * `verifyMessage` keeps one LRU for the whole process, keyed by the signature
+ * alone, and on a hit answers whether the public key is the one it stored. An
+ * ECDSA signature over secp256k1 verifies under two public keys — the signer's
+ * and a second one recoverable from the signature itself. So anyone who has
+ * seen a victim's identity can build an identity with the victim's
+ * `signatures.id` and that second key: it fails the binding check and is
+ * refused, but not before its id signature verified and went into the cache
+ * under the wrong key. From then on the victim's own id signature is a cache
+ * hit with a different key, and every identity of the victim is refused —
+ * through this wrapper too, while it still asked that cache — until the page
+ * reloads.
  */
+import { publicKeyFromRaw } from '@libp2p/crypto/keys';
+
 import { OrbitDBWebAuthnIdentityProviderFunction } from './provider.js';
 
 /**
@@ -47,6 +63,46 @@ function isIdentity(identity) {
     identity.signatures.publicKey &&
     identity.type
   );
+}
+
+/**
+ * @param {string} hex
+ * @returns {Uint8Array}
+ */
+function hexToBytes(hex) {
+  if (
+    typeof hex !== 'string' ||
+    hex.length % 2 !== 0 ||
+    /[^0-9a-f]/i.test(hex)
+  ) {
+    throw new TypeError('not a hex string');
+  }
+  const bytes = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < bytes.length; i += 1) {
+    bytes[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return bytes;
+}
+
+/**
+ * Whether `signature` (hex) is `publicKey`'s (hex, a libp2p raw key) over the
+ * UTF-8 of `data` — what @orbitdb/core's `verifyMessage` decides, without its
+ * cache. Never throws.
+ *
+ * @param {string} signature
+ * @param {string} publicKey
+ * @param {string} data
+ * @returns {Promise<boolean>}
+ */
+async function verifyWithoutCache(signature, publicKey, data) {
+  try {
+    const key = publicKeyFromRaw(hexToBytes(publicKey));
+    return Boolean(
+      await key.verify(new TextEncoder().encode(data), hexToBytes(signature))
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -78,7 +134,7 @@ export function withoutStaleIdentityCache(identities) {
       return false;
     }
     const { id, publicKey, signatures } = identity;
-    if (!(await identities.verify(signatures.id, publicKey, id))) return false;
+    if (!(await verifyWithoutCache(signatures.id, publicKey, id))) return false;
     return OrbitDBWebAuthnIdentityProviderFunction.verifyIdentity(identity);
   };
   return identities;
