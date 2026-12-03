@@ -8,8 +8,12 @@
  * so `publicKey` and `signatures.id` agree; the WebAuthn proof in
  * `signatures.publicKey` is a fresh assertion each time. A third instance
  * plays the peer that verifies them: the first session goes into its cache,
- * and the second — same DID, valid proof — comes back `false` from OrbitDB.
+ * and up to @orbitdb/core 4.0.1 the second — same DID, valid proof — came back
+ * `false` from OrbitDB. 4.0.2 keys that cache by the identity's hash, so both
+ * verify there with or without the wrapper.
  */
+import { createHash } from 'node:crypto';
+
 import { test, expect } from '@playwright/test';
 import {
   Identities,
@@ -17,6 +21,8 @@ import {
   MemoryStorage,
   useIdentityProvider,
 } from '@orbitdb/core';
+import Identity from '@orbitdb/core/src/identities/identity.js';
+import { recoverPublicKey } from 'viem';
 
 import { OrbitDBWebAuthnIdentityProviderFunction } from '../src/keystore/provider.js';
 import {
@@ -71,7 +77,7 @@ async function session(credential) {
 }
 
 test.describe('two sessions of one passkey', () => {
-  test('OrbitDB alone refuses the second; the wrapper verifies it', async () => {
+  test('both sessions verify, with OrbitDB alone and with the wrapper', async () => {
     const credential = await WebAuthnDIDProvider.createCredential({
       userId: 'alice',
       displayName: 'Alice',
@@ -89,10 +95,11 @@ test.describe('two sessions of one passkey', () => {
     // A peer that met the first session first.
     const peer = await orbitIdentities();
     expect(await peer.verifyIdentity(first)).toBe(true);
-    // OrbitDB 4 as shipped: cache hit on signatures.id, isEqual fails.
-    expect(await peer.verifyIdentity(second)).toBe(false);
+    // Up to 4.0.1 a cache hit on signatures.id, and isEqual failed. 4.0.2
+    // keys the cache by the identity's hash.
+    expect(await peer.verifyIdentity(second)).toBe(true);
 
-    // The same peer, wrapped: the second session is checked on its own merits.
+    // The same peer, wrapped: still both.
     withoutStaleIdentityCache(peer);
     expect(await peer.verifyIdentity(second)).toBe(true);
     expect(await peer.verifyIdentity(first)).toBe(true);
@@ -183,5 +190,103 @@ test.describe('withoutStaleIdentityCache on a fake', () => {
 
   test('refuses to wrap something that is not an Identities instance', () => {
     expect(() => withoutStaleIdentityCache({})).toThrow(/Identities/);
+  });
+});
+
+test.describe("OrbitDB's signature cache", () => {
+  /**
+   * r and s from a DER-encoded ECDSA signature, as 32-byte hex each.
+   * @param {string} der hex
+   */
+  function rsFromDer(der) {
+    const bytes = Buffer.from(der, 'hex');
+    // 0x30 len 0x02 rLen r 0x02 sLen s
+    const rLen = bytes[3];
+    const r = bytes.subarray(4, 4 + rLen);
+    const sLen = bytes[5 + rLen];
+    const sPart = bytes.subarray(6 + rLen, 6 + rLen + sLen);
+    const toWord = (b) =>
+      `0x${Buffer.from(b)
+        .toString('hex')
+        .replace(/^(00)+/, '')
+        .padStart(64, '0')}`;
+    return { r: toWord(r), s: toWord(sPart) };
+  }
+
+  /**
+   * The second public key an ECDSA signature verifies under. secp256k1
+   * signatures are recoverable: from (r, s) and the message hash come two
+   * candidate keys, and the signature verifies under both. libp2p signs
+   * SHA-256 of the message, so that is the hash to recover from. Keys are
+   * compared in libp2p's raw form, compressed SEC1.
+   */
+  async function otherKeyFor(identity) {
+    const { r, s } = rsFromDer(identity.signatures.id);
+    const hash = `0x${createHash('sha256').update(identity.id).digest('hex')}`;
+    const keys = [];
+    for (const yParity of [0, 1]) {
+      const uncompressed = await recoverPublicKey({
+        hash,
+        signature: { r, s, yParity },
+      });
+      const x = uncompressed.slice(4, 68);
+      const yLast = Number.parseInt(uncompressed.slice(-2), 16);
+      keys.push(`${yLast & 1 ? '03' : '02'}${x}`);
+    }
+    expect(keys).toContain(identity.publicKey);
+    return keys.find((key) => key !== identity.publicKey);
+  }
+
+  test('a crafted identity cannot lock the victim out through it', async () => {
+    const credential = await WebAuthnDIDProvider.createCredential({
+      userId: 'victim',
+      displayName: 'Victim',
+    });
+    const victim = await session(credential);
+
+    // Built from nothing but the victim's public identity document: the
+    // victim's DID and id signature, and the other key that signature
+    // verifies under. Its proof is junk, so it fails the binding check —
+    // but OrbitDB verifies the id signature first, and caches it.
+    const poison = await Identity({
+      id: victim.id,
+      publicKey: await otherKeyFor(victim),
+      type: victim.type,
+      signatures: { id: victim.signatures.id, publicKey: 'not-a-proof' },
+    });
+
+    const plain = await orbitIdentities();
+    const wrapped = withoutStaleIdentityCache(await orbitIdentities());
+    expect(await plain.verifyIdentity(poison)).toBe(false);
+    expect(await wrapped.verifyIdentity(poison)).toBe(false);
+
+    // The cache is shared by the whole process. Up to 4.0.1 it was keyed by
+    // the signature alone, and OrbitDB then refused the genuine identity;
+    // 4.0.2 keys it by public key and signature, so the poison does not take.
+    expect(await plain.verifyIdentity(victim)).toBe(true);
+    expect(await wrapped.verifyIdentity(victim)).toBe(true);
+  });
+
+  test('the wrapper does not ask OrbitDB for the id signature', async () => {
+    const credential = await WebAuthnDIDProvider.createCredential({
+      userId: 'victim',
+      displayName: 'Victim',
+    });
+    const victim = await session(credential);
+
+    // An OrbitDB whose signature cache was poisoned as 4.0.1's could be: it
+    // refuses the victim, and answers every id signature with no.
+    const poisoned = await orbitIdentities();
+    let asked = 0;
+    poisoned.verifyIdentity = async () => false;
+    poisoned.verify = async () => {
+      asked += 1;
+      return false;
+    };
+    withoutStaleIdentityCache(poisoned);
+
+    // The wrapper checks the id signature and the proof itself.
+    expect(await poisoned.verifyIdentity(victim)).toBe(true);
+    expect(asked).toBe(0);
   });
 });

@@ -1,6 +1,40 @@
 # Changes
 
-## Unreleased
+## 0.14.1
+
+One identity, built from what a victim publishes, no longer locks the victim out of every database a
+peer reads — for applications that verify through `createIdentities` or `withoutStaleIdentityCache`.
+And the provider asks for @orbitdb/core 4.0.2.
+
+### Security
+
+- **`withoutStaleIdentityCache` checks the id signature itself instead of asking OrbitDB's signature
+  cache.** @orbitdb/core up to 4.0.1 keeps one `verifyMessage` cache for the whole process, keyed by
+  the signature alone; on a hit it answers whether the public key is the one it stored. An ECDSA
+  signature over secp256k1 verifies under two public keys — the signer's and a second one
+  recoverable from the signature. So anyone who has seen a victim's identity document could build an
+  identity with the victim's `signatures.id` and that second key. It is refused by the binding check,
+  but OrbitDB verifies the id signature first and caches it under the wrong key; from then on every
+  identity of the victim is refused on that peer — through this wrapper too, which asked the same
+  cache — until the page reloads. One entry referencing the crafted identity was enough, and it could
+  be sent again after every reload. The wrapper now verifies `signatures.id` with `@libp2p/crypto`
+  directly, so the victim's identity is checked on its own merits whatever the cache holds.
+  secp256k1 signing keys are affected (the default); Ed25519 signatures cannot be recovered to a
+  second key.
+
+  Tested in `tests/stale-identity-cache.test.js`: an identity built from the victim's DID, id
+  signature and recovered second key is refused, after which the wrapper still accepts the victim;
+  and on an OrbitDB that answers every id signature with no, the wrapper still verifies the victim
+  without asking it. Against the previous wrapper that test fails.
+
+### Changed
+
+- **`@orbitdb/core` `^4.0.2`** as the peer dependency (and in development). 4.0.2 keys its signature
+  cache by public key and signature, keys its verified-identity cache by the identity's hash
+  (orbitdb/orbitdb#1258), and checks in `Entry.verify` that an entry is signed with the key of the
+  identity it names. Applications that build `Identities` themselves need 4.0.2 for the first two;
+  with it, `withoutStaleIdentityCache` is redundant but harmless. 4.0.2 needs Node 22 or later where
+  it runs in Node.
 
 ### Added
 

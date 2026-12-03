@@ -1,6 +1,6 @@
 {
   "name": "@le-space/orbitdb-identity-provider-webauthn-did",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "description": "WebAuthn-based DID identity provider for OrbitDB for hardware-secured wallets and biometric Passkey authentication",
   "main": "src/index.js",
   "types": "types/index.d.ts",
@@ -89,7 +89,7 @@
   },
   "homepage": "https://github.com/Le-Space/orbitdb-identity-provider-webauthn-did#readme",
   "peerDependencies": {
-    "@orbitdb/core": "^4.0.0"
+    "@orbitdb/core": "^4.0.2"
   },
   "dependencies": {
     "@ipld/dag-ucan": "^3.4.3",
@@ -117,7 +117,7 @@
     "@libp2p/identify": "^4.1.8",
     "@libp2p/tcp": "^11.0.22",
     "@libp2p/websockets": "^10.1.15",
-    "@orbitdb/core": "^4.0.0",
+    "@orbitdb/core": "^4.0.2",
     "@orbitdb/simple-encryption": "^0.0.2",
     "@playwright/test": "^1.55.0",
     "blockstore-core": "^7.0.1",
