@@ -1,6 +1,9 @@
 # Changes
 
-## Unreleased
+## 0.15.0
+
+An application that shares its relying party with another one – through WebAuthn related origins –
+keeps a PRF input, and with it a root secret, of its own.
 
 ### Added
 
