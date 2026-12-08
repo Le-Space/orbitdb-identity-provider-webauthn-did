@@ -34,7 +34,7 @@ import {
 import { deriveSigningKeyBytes } from '../keystore/derived-signing-key.js';
 import { KEY_TYPES } from '../constants.js';
 import { buildCredentialRequestOptions } from './config.js';
-import { prfInputForRelyingParty } from './prf-input.js';
+import { resolvePrfInput } from './prf-input.js';
 import { WebAuthnDIDProvider } from './provider.js';
 import { recoverPublicKey } from './recovery.js';
 import { beforePasskeyCeremony } from '../passkey-steps.js';
@@ -46,6 +46,11 @@ const log = logger('orbitdb-identity-provider-webauthn-did:restore');
  *
  * @param {Object} [options]
  * @param {string} [options.rpId] - Relying party id; the current host by default.
+ * @param {Uint8Array} [options.prfInput] - The PRF input of the first touch;
+ *   `prfInputForRelyingParty(rpId)` by default. An application sharing its
+ *   relying party with another one passes its own, e.g.
+ *   `prfInputForRelyingParty('<its own host>')`, so its PRF output, and every
+ *   key derived from it, is not the other one's. Returned as `prfInput`.
  * @param {number} [options.timeout=120000] - Per touch, in ms. Generous on
  *   purpose: an NFC key has to be found, held and read.
  * @param {string} [options.signingKeyType='secp256k1'] - As the keystore wants it.
@@ -70,6 +75,7 @@ export async function restoreIdentityFromAuthenticator({
   timeout = 120_000,
   signingKeyType = KEY_TYPES.SECP256K1,
   onTouch,
+  prfInput: chosenPrfInput,
 } = {}) {
   if (typeof navigator === 'undefined' || !navigator.credentials?.get) {
     throw new WebAuthnIdentityError('WebAuthn is not available here', {
@@ -78,7 +84,7 @@ export async function restoreIdentityFromAuthenticator({
   }
 
   const party = rpId ?? globalThis.location?.hostname;
-  const prfInput = await prfInputForRelyingParty(party);
+  const prfInput = await resolvePrfInput(chosenPrfInput, party);
 
   // Touch one: discoverable, so the device does not have to know which
   // credential to ask for — it has nothing stored, that is the premise.

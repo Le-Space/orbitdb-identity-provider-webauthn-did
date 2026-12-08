@@ -28,7 +28,7 @@ import {
   buildCredentialRequestOptions,
 } from './config.js';
 import { logWebAuthnResponse } from './debug-log.js';
-import { prfInputForRelyingParty } from './prf-input.js';
+import { resolvePrfInput } from './prf-input.js';
 import {
   p256PublicKeyBytes,
   verifyWebAuthnProof,
@@ -118,6 +118,11 @@ export class WebAuthnDIDProvider {
    *   here and returned as `userHandle`.
    * @param {string} options.displayName - Display name
    * @param {string} options.domain - Domain/RP ID
+   * @param {Uint8Array} [options.prfInput] - The PRF input asked at
+   *   registration and kept with the credential (`credential.prfInput`);
+   *   `prfInputForRelyingParty(domain)` by default. An application sharing its
+   *   relying party with another one passes its own, so the two never derive
+   *   from the same PRF output.
    * @param {boolean} options.encryptKeystore - Enable keystore encryption
    * @param {string} options.keystoreEncryptionMethod - 'prf' (default), 'hmac-secret', or 'largeBlob'
    * @param {boolean} [options.discoverableCredentials] - Override global discoverable credential policy
@@ -207,6 +212,10 @@ export class WebAuthnDIDProvider {
       },
     };
 
+    // The PRF input: the caller's, else the fixed one for the relying party.
+    // Checked before any prompt.
+    const fixedPrfInput = await resolvePrfInput(options.prfInput, domain);
+
     // Add encryption extension if requested
     let prfInput = null;
     if (encryptKeystore) {
@@ -215,7 +224,7 @@ export class WebAuthnDIDProvider {
       if (keystoreEncryptionMethod === KEYSTORE_ENCRYPTION_METHODS.PRF) {
         const prfConfig = KeystoreEncryption.addPRFToCredentialOptions(
           credentialOptions.publicKey,
-          await prfInputForRelyingParty(domain)
+          fixedPrfInput
         );
         credentialOptions.publicKey = prfConfig.credentialOptions;
         prfInput = prfConfig.prfInput;
@@ -253,7 +262,7 @@ export class WebAuthnDIDProvider {
     if (!prfInput) {
       const prfConfig = KeystoreEncryption.addPRFToCredentialOptions(
         credentialOptions.publicKey,
-        await prfInputForRelyingParty(domain)
+        fixedPrfInput
       );
       credentialOptions.publicKey = prfConfig.credentialOptions;
       prfInput = prfConfig.prfInput;
