@@ -69,6 +69,9 @@ Options:
 - `authenticatorAttachment?: 'platform' | 'cross-platform'` — the WebAuthn name
   for the same choice. Giving both with different values, or a value neither
   knows, throws a `TypeError` before anyone is asked.
+- `prfInput?: Uint8Array | ArrayBuffer` — the PRF input asked at registration
+  and kept as `credential.prfInput`; `prfInputForRelyingParty(domain)` by
+  default. See [A relying party shared with another application](#a-relying-party-shared-with-another-application).
 
 Before 0.9.1 both were listed here and neither reached the browser: the request
 named no attachment, so every kind of authenticator was offered — a YubiKey as
@@ -270,6 +273,40 @@ Options, all optional:
 - `onTouch({ touch, of })` — called before each ceremony, so an application can
   say which touch this is rather than leaving a person wondering why they are
   asked twice.
+- `prfInput` — the PRF input of the first touch; `prfInputForRelyingParty(rpId)`
+  by default. The one the credential was registered with (`createCredential`'s
+  `prfInput`), returned as `prfInput` and on `credential`.
+
+#### A relying party shared with another application
+
+Two applications on different origins can use one relying party id: the host
+of the rpId serves `/.well-known/webauthn` listing the other origin (WebAuthn
+related origins; Chrome and Edge 128+, Safari 18+). The PRF input is then a
+separate choice. Left to the default, both ask `prfInputForRelyingParty(rpId)`,
+get the same PRF output, and derive their keys from one root secret. The
+application that borrows the relying party passes an input of its own,
+everywhere it asks, the same on every device:
+
+```js
+const prfInput = await prfInputForRelyingParty('app-b.example'); // its own host
+
+const credential = await WebAuthnDIDProvider.createCredential({
+  domain: 'app-a.example', // the shared relying party
+  prfInput,
+});
+const restored = await restoreIdentityFromAuthenticator({
+  rpId: 'app-a.example',
+  prfInput,
+});
+const prf = await readPrfOutput(credential, { rpId: 'app-a.example' }); // the credential's input
+```
+
+The DID is the same in both applications – it is the passkey's public key –,
+the PRF outputs and every key derived from them are not. This separates
+applications that each keep to their own input. It is no boundary against code
+on a listed origin: a browser binds the PRF input to no origin, so such code can
+ask with the other application's input. Every origin listed for a relying party
+is trusted with that relying party's passkeys.
 
 Returns `{ did, publicKey: { x, y }, credentialId, rawCredentialId, signingKey,
 prfOutput, prfInput, credential }`. `credential` is what

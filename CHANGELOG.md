@@ -1,5 +1,24 @@
 # Changes
 
+## Unreleased
+
+### Added
+
+- **`createCredential()` and `restoreIdentityFromAuthenticator()` take a `prfInput` of their own,
+  apart from the relying party id** (#110). Both derived the PRF input from the rpId
+  (`prfInputForRelyingParty`); `readPrfOutput()` already took one. Two applications that share a
+  relying party id – one listed in the other's `/.well-known/webauthn`, WebAuthn related origins –
+  would ask the same passkey the same question, get the same answer, and derive their keys from one
+  root secret. Each now passes its own, e.g. `prfInputForRelyingParty('<its own host>')`: the
+  credential keeps it as `prfInput` (so `readPrfOutput` and the identity provider ask with it), and
+  a restore asks its first touch with it and returns it. Without the option every request is what
+  it was. An empty input, or anything but a `Uint8Array` or `ArrayBuffer`, is refused with a
+  `TypeError` before any prompt.
+
+  It separates applications that each ask with their own input. It does not stop code on a related
+  origin from asking with another application's input: a browser binds the PRF input to no origin,
+  so every origin listed for a relying party is trusted with that relying party's passkeys.
+
 ## 0.14.1
 
 One identity, built from what a victim publishes, no longer locks the victim out of every database a

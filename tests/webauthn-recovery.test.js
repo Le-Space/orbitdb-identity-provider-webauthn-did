@@ -439,3 +439,129 @@ test.describe('the step after restore: handing the identity to OrbitDB', () => {
     await keystore.close();
   });
 });
+
+test.describe('an application with a PRF input of its own (related origins)', () => {
+  // Two applications on different origins may share one relying party id
+  // through WebAuthn related origins. With the input fixed per relying party
+  // they would ask the same passkey the same question and derive from the
+  // same answer. Each passes its own instead.
+  const SHARED_RP = 'localhost';
+  let authenticator;
+  let restore;
+  let asked;
+
+  test.beforeEach(async () => {
+    authenticator = await createMockAuthenticator({ rpId: SHARED_RP });
+    restore = installMockAuthenticator(authenticator);
+    asked = [];
+    for (const kind of ['create', 'get']) {
+      const original = authenticator.navigator.credentials[kind];
+      authenticator.navigator.credentials[kind] = (options) => {
+        asked.push({ kind, eval: options?.publicKey?.extensions?.prf?.eval });
+        return original(options);
+      };
+    }
+  });
+
+  test.afterEach(() => restore?.());
+
+  test('createCredential asks with it and keeps it on the credential', async () => {
+    const own = await prfInputForRelyingParty('app-b.example');
+    const credential = await WebAuthnDIDProvider.createCredential({
+      userId: 'someone',
+      domain: SHARED_RP,
+      prfInput: own,
+    });
+
+    expect(hex(asked[0].eval.first)).toBe(hex(own));
+    expect(hex(credential.prfInput)).toBe(hex(own));
+    // …and readPrfOutput, given the credential, asks with it too.
+    await readPrfOutput(credential, { rpId: SHARED_RP });
+    expect(hex(asked.at(-1).eval.first)).toBe(hex(own));
+  });
+
+  test('without it, nothing changes: the relying party’s input, as before', async () => {
+    const credential = await WebAuthnDIDProvider.createCredential({
+      userId: 'someone',
+      domain: SHARED_RP,
+    });
+    const shared = await prfInputForRelyingParty(SHARED_RP);
+    expect(hex(asked[0].eval.first)).toBe(hex(shared));
+    expect(hex(credential.prfInput)).toBe(hex(shared));
+
+    const restored = await restoreIdentityFromAuthenticator({
+      rpId: SHARED_RP,
+    });
+    expect(hex(asked.at(-2).eval.first)).toBe(hex(shared));
+    expect(hex(restored.prfInput)).toBe(hex(shared));
+  });
+
+  test('restore asks with it, returns it, and gets an answer unrelated to the other app’s', async () => {
+    const own = await prfInputForRelyingParty('app-b.example');
+    const credential = await WebAuthnDIDProvider.createCredential({
+      userId: 'someone',
+      domain: SHARED_RP,
+      prfInput: own,
+    });
+    const registeredDid = await WebAuthnDIDProvider.createDID(credential);
+
+    const mine = await restoreIdentityFromAuthenticator({
+      rpId: SHARED_RP,
+      prfInput: own,
+    });
+    // The first touch asked with the app's input; the second only signs.
+    expect(hex(asked.at(-2).eval.first)).toBe(hex(own));
+    expect(asked.at(-1).eval).toBeUndefined();
+    expect(hex(mine.prfInput)).toBe(hex(own));
+    expect(hex(mine.credential.prfInput)).toBe(hex(own));
+    expect(mine.did).toBe(registeredDid);
+
+    // The same passkey, asked as the app that owns the relying party asks.
+    const theirs = await restoreIdentityFromAuthenticator({ rpId: SHARED_RP });
+
+    // One passkey, one DID – and two unrelated root secrets and signing keys.
+    expect(theirs.did).toBe(mine.did);
+    expect(hex(theirs.prfOutput)).not.toBe(hex(mine.prfOutput));
+    expect(hex(theirs.signingKey)).not.toBe(hex(mine.signingKey));
+    const info = 'example-app/db-key/v1';
+    expect(hex(await deriveSubkey(theirs.prfOutput, info))).not.toBe(
+      hex(await deriveSubkey(mine.prfOutput, info))
+    );
+
+    // The app's restore gives the same answer as its own first start.
+    expect(hex(mine.prfOutput)).toBe(
+      hex(await readPrfOutput(credential, { rpId: SHARED_RP }))
+    );
+  });
+
+  test('an ArrayBuffer is taken as its bytes', async () => {
+    const own = await prfInputForRelyingParty('app-b.example');
+    const credential = await WebAuthnDIDProvider.createCredential({
+      userId: 'someone',
+      domain: SHARED_RP,
+      prfInput: own.buffer.slice(0),
+    });
+    expect(credential.prfInput).toBeInstanceOf(Uint8Array);
+    expect(hex(credential.prfInput)).toBe(hex(own));
+  });
+
+  for (const [what, value] of [
+    ['an empty input', new Uint8Array(0)],
+    ['a string', 'app-b.example'],
+    ['a number array', [1, 2, 3]],
+  ]) {
+    test(`${what} is refused before any prompt`, async () => {
+      await expect(
+        WebAuthnDIDProvider.createCredential({
+          userId: 'someone',
+          domain: SHARED_RP,
+          prfInput: value,
+        })
+      ).rejects.toThrow(TypeError);
+      await expect(
+        restoreIdentityFromAuthenticator({ rpId: SHARED_RP, prfInput: value })
+      ).rejects.toThrow(TypeError);
+      expect(asked).toHaveLength(0);
+    });
+  }
+});

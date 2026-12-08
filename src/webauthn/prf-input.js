@@ -44,3 +44,40 @@ export async function prfInputForRelyingParty(rpId) {
   );
   return new Uint8Array(digest);
 }
+
+/**
+ * The PRF input an application chose, checked; or, without one, the fixed
+ * input for the relying party.
+ *
+ * The relying party and the PRF input are separate choices. An application
+ * that shares its relying party id with another one — through WebAuthn
+ * related origins (`/.well-known/webauthn`) — would otherwise ask the same
+ * passkey the same question as the other application, get the same answer,
+ * and derive its keys from the other application's root secret. Passing an
+ * input of its own, e.g. `prfInputForRelyingParty('<its own host>')`, keeps
+ * the two answers unrelated. It must be the same on every device and every
+ * start: a random one locks out everything derived from it.
+ *
+ * @param {Uint8Array | ArrayBuffer | undefined} prfInput - The application's
+ *   input, or undefined for the relying party's.
+ * @param {string} rpId - The relying party id, for the default.
+ * @returns {Promise<Uint8Array>} A copy of the given input, or the default.
+ * @throws {TypeError} When `prfInput` is given but holds no bytes.
+ */
+export async function resolvePrfInput(prfInput, rpId) {
+  if (prfInput === undefined || prfInput === null) {
+    return prfInputForRelyingParty(rpId);
+  }
+  const bytes =
+    prfInput instanceof Uint8Array
+      ? new Uint8Array(prfInput)
+      : prfInput instanceof ArrayBuffer
+        ? new Uint8Array(prfInput.slice(0))
+        : null;
+  if (!bytes || bytes.length === 0) {
+    throw new TypeError(
+      'prfInput must be a non-empty Uint8Array or ArrayBuffer'
+    );
+  }
+  return bytes;
+}

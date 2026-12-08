@@ -128,6 +128,13 @@ export interface CreateCredentialOptions {
   userId?: string;
   displayName?: string;
   domain?: string;
+  /**
+   * The PRF input asked at registration and kept as `credential.prfInput`.
+   * Default `prfInputForRelyingParty(domain)`. An application that shares its
+   * relying party id with another one (WebAuthn related origins) passes its
+   * own, so their PRF outputs are unrelated. Never a random one.
+   */
+  prfInput?: Uint8Array | ArrayBuffer;
   encryptKeystore?: boolean;
   keystoreEncryptionMethod?: KeystoreEncryptionMethod;
   discoverableCredentials?: boolean;
@@ -614,6 +621,12 @@ export interface RestoredIdentity {
 
 export interface RestoreIdentityOptions {
   rpId?: string;
+  /**
+   * The PRF input of the first touch; default `prfInputForRelyingParty(rpId)`.
+   * The same input the credential was registered with (see
+   * `CreateCredentialOptions.prfInput`).
+   */
+  prfInput?: Uint8Array | ArrayBuffer;
   timeout?: number;
   signingKeyType?: string;
   onTouch?: (step: { touch: number; of: number }) => void;
