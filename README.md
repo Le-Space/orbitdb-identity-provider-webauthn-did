@@ -4,6 +4,15 @@
 
 ⚠️ **Security**: Experimental release. No formal audit. Use only after your own review.
 
+> [!IMPORTANT]
+> **Not post-quantum yet. The plan is in [#113](https://github.com/Le-Space/orbitdb-identity-provider-webauthn-did/issues/113).**
+>
+> - **Safe:** what this package derives from a passkey and seals with it (the PRF output, `deriveSubkey`, `deriveAesKey`, AES-GCM). A quantum computer does not open that.
+> - **Not safe:** a key handed to another person or device. Applications build that on top of this package with X25519, and a quantum computer opens such a hand-over afterwards, from copies kept today.
+> - **A different problem:** signatures (the passkey's P-256, the entry-signing key). They can be forged once such a computer exists, but nothing signed today becomes readable.
+>
+> The roadmap moves the hand-over to a hybrid of X25519 and ML-KEM-768 in `./vault`.
+
 This package provides:
 
 - Two WebAuthn-based OrbitDB identity providers.
