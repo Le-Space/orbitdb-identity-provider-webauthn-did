@@ -9,7 +9,7 @@ and the passkey guards that key. Two ways to do that, one toggle apart:
 | Where it comes from | generated once, then sealed | derived from the passkey's PRF output, every session |
 | At rest | a copy sealed with AES-GCM-256 in localStorage; the wrapping key from PRF | nothing |
 | Same DID on a second device | no — the sealed copy would have to travel | yes |
-| Prompts per session | 1 (unlock) | 1 (the PRF seed) |
+| Prompts per session | first session 2 (seal, identity proof), later 1 (unlock) | 1 (the PRF seed) |
 | Prompts per write | 0 | 0 |
 
 In both modes OrbitDB gets a keystore that forgets (`createSessionKeystore()`).
@@ -73,14 +73,23 @@ sequenceDiagram
     Auth-->>App: PRF output
     App->>Worker: deriveSigner(PRF output)
     Worker->>Worker: HKDF to an Ed25519 key, kept here
-    Worker-->>App: public key, becomes the DID
+    Worker-->>App: public key, the page makes the DID from it
     App->>KS: createSessionKeystore({ signer })
     App->>Prov: createIdentity({ signer })
-    Prov->>Worker: sign(publicKey + idSignature)
-  else sealed keystore key
+    Prov->>Worker: sign(publicKey + idSignature), no prompt
+  else sealed keystore key, first session
     App->>KS: createSessionKeystore()
-    App->>Prov: createIdentity({ useKeystoreDID, encryptKeystore })
+    App->>Prov: createIdentity({ useKeystoreDID, encryptKeystore, keystore })
+    Prov->>Prov: generate a random Ed25519 key, encrypt it (AES-GCM)
     Prov->>WebAuthn: get() with PRF
+    Auth-->>Prov: PRF output, wraps the key, sealed copy to localStorage
+    Prov->>KS: addKey(did, the key, still unlocked)
+    Prov->>WebAuthn: get() over publicKey + idSignature (stored and reused)
+    Auth-->>Prov: assertion, becomes signatures.publicKey
+  else sealed keystore key, later session
+    App->>KS: createSessionKeystore()
+    App->>Prov: createIdentity({ useKeystoreDID, encryptKeystore, keystore })
+    Prov->>WebAuthn: get() with PRF, the stored input
     Auth-->>Prov: PRF output, unwraps the sealed key (localStorage)
     Prov->>KS: addKey(did, unlocked key)
   end

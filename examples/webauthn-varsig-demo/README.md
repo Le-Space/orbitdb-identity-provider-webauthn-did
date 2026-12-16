@@ -87,7 +87,7 @@ sequenceDiagram
   App->>DB: db.put()
   DB->>Prov: sign(entry)
   Prov->>WebAuthn: get() over the entry
-  WebAuthn->>Auth: User verification
+  WebAuthn->>Auth: User verification (preferred by default)
   Auth-->>Prov: Assertion
   Prov-->>DB: Varsig signature
 ```
