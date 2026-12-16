@@ -7,6 +7,7 @@ public API surface:
 - standalone export: `@le-space/orbitdb-identity-provider-webauthn-did/standalone`
 - keystore export: `@le-space/orbitdb-identity-provider-webauthn-did/keystore`
 - vault export: `@le-space/orbitdb-identity-provider-webauthn-did/vault`
+- vault hand-over export: `@le-space/orbitdb-identity-provider-webauthn-did/vault/handover`
 - verification export: `@le-space/orbitdb-identity-provider-webauthn-did/verification`
 
 ## Root Export
@@ -941,6 +942,88 @@ import {
 } from '@le-space/orbitdb-identity-provider-webauthn-did/vault';
 ```
 
+## Vault Hand-over Export
+
+Unreleased. Handing a secret to another person or device — a list key, a
+vault key — sealed so that only they open it, and so that a quantum computer
+later does not open it either (#113). Applications used to build this
+themselves with X25519; a quantum computer opens such a hand-over afterwards,
+from copies kept today.
+
+```js
+import {
+  deriveAgreementKey,
+  sealFor,
+  openSealed,
+} from '@le-space/orbitdb-identity-provider-webauthn-did/vault/handover';
+
+// The reader, once: publish the public half where senders look for it.
+const mine = await deriveAgreementKey(prfOutput, 'myapp/list-key-agreement/v2');
+publish(mine.publicKey); // 1216 bytes
+
+// A sender.
+const where = {
+  label: 'myapp/list-key',
+  slot: `${listAddress}/epoch:${epoch}`,
+};
+const envelope = await sealFor(listKey, theirPublicKey, where);
+
+// The reader, on any device with the same passkey.
+const listKey = await openSealed(envelope, mine, where);
+```
+
+- `deriveAgreementKey(prfOutput, info)` → `{ publicKey, privateKey }`. The
+  same PRF output and `info` give the same key on every device; nothing is
+  stored. Give it an `info` of its own, never the one an X25519 key was
+  derived under. `privateKey` is for `openSealed` only.
+- `sealFor(bytes, recipientPublicKey, { label, slot })` → an envelope, plain
+  JSON with nothing secret in it. `label` says what the bytes are for, `slot`
+  where this copy lives.
+- `openSealed(envelope, ownKey, { label, slot })` → the bytes. An envelope
+  opens only for its reader, under its label, in its slot: a copy moved to
+  another slot or presented as something else does not open.
+
+The construction is HPKE (RFC 9180), base mode, with X-Wing as its KEM
+(draft-connolly-cfrg-xwing-kem, KEM id `0x647a`: ML-KEM-768 and X25519, so an
+attacker has to break both), HKDF-SHA256 and AES-256-GCM. The label is HPKE's
+`info` (prefixed `@le-space/handover:v2:`), the slot its associated data.
+`deriveAgreementKey` is HPKE's `DeriveKeyPair` for X-Wing over
+`deriveSubkey(prfOutput, info)`.
+
+```json
+{
+  "v": 2,
+  "kem": "x-wing",
+  "enc": "<1120 bytes, base64url>",
+  "ct": "<base64url>"
+}
+```
+
+Refusals are `VaultError`s: `HANDOVER_UNSUPPORTED` for any other `v` or `kem`
+— version 1, an application's own X25519 envelope, included: there is no way
+back to it — `HANDOVER_MALFORMED` for anything that is not an envelope,
+`HANDOVER_LOCKED` when it does not open, and `HANDOVER_KEY_INVALID` when
+`sealFor` is given a public key X-Wing refuses. Input of the wrong type is a
+`TypeError`.
+
+What it does not do:
+
+- **The private key is in JavaScript memory** while it is derived and while
+  an envelope opens. X-Wing runs in JavaScript (`mlkem`, and `@hpke/common`'s
+  X25519); only HKDF and AES-GCM run through WebCrypto.
+- **What was handed over with X25519 alone stays exposed**, wherever a copy of
+  it is kept. Nothing here re-seals old envelopes; a list's old epochs stay
+  what they were.
+- Signatures are untouched: the passkey's P-256, the identity's, a wallet's.
+- Who holds a copy of what stays as visible as it was.
+
+An entry of its own: this is the one place the vault needs packages —
+`@hpke/core` and `@hpke/hybridkem-x-wing`, pinned exactly — so an application
+that only keeps a vault does not load them. The main and standalone entries do
+not re-export it. `tests/vault-handover.test.js` checks X-Wing against the
+draft's published test vectors and keeps one envelope sealed when the format
+was set opening.
+
 ## Verification Export
 
 ```js
@@ -973,6 +1056,7 @@ The package publishes declaration files:
 - `types/keystore.d.ts`
 - `types/standalone.d.ts`
 - `types/vault.d.ts`
+- `types/vault-handover.d.ts`
 - `types/verification.d.ts`
 
 They are connected through `package.json` `exports.types`, so TypeScript
