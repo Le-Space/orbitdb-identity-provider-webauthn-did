@@ -5,7 +5,8 @@ The DID is the passkey's own P-256 public key. OrbitDB entries are signed by a
 before authenticating (`signingKeyType`): the provider asks the authenticator
 for its PRF output once and runs it through HKDF-SHA256, domain-separated by
 the DID and the key type, before OrbitDB reaches for a signing key. The same
-passkey therefore yields the same identity document on every device. The choice
+passkey therefore yields the same signing key on every device; the identity
+document differs only in its passkey assertion, which each device makes once. The choice
 only matters the first time this device derives a key; a keystore that already
 holds one for the DID keeps it, and the panel shows which is in use.
 
@@ -91,9 +92,9 @@ sequenceDiagram
   App->>WebAuthn: navigator.credentials.create()
   WebAuthn->>Auth: Create passkey
   Auth-->>App: Credential (rawId, public key)
-  App->>App: store credential metadata and the PRF input (localStorage)
   App->>WebAuthn: get() with largeBlob write, where the browser supports it
   Note over App,Auth: Stored where the authenticator supports largeBlob, which registration asks for. Where it declines, written is false and the step warns.
+  App->>App: store credential metadata and the PRF input (localStorage)
 
   User->>App: Authenticate
   App->>Prov: createIdentity()

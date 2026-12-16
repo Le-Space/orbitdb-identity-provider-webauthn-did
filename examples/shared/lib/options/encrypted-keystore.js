@@ -4,8 +4,8 @@
  * The DID is that of an OrbitDB keystore key (Ed25519 by default), and the
  * key stays off disk in one of two ways:
  *
- * - sealed: on the first login the provider derives the key and seals a copy
- *   with the passkey's PRF output (AES-GCM) into localStorage; later logins
+ * - sealed: on the first login the provider generates a random key and seals
+ *   a copy with the passkey's PRF output (AES-GCM) into localStorage; later logins
  *   unseal it into the session keystore. Without PRF nothing is sealed, and
  *   `provider.encryptionState` says so — there is no fallback.
  * - worker signer: the page hands the PRF output to a Web Worker, which

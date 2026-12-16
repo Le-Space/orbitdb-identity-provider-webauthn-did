@@ -35,7 +35,7 @@ sequenceDiagram
   Auth-->>Prov: assertion = signatures.publicKey
   App->>DB: put()
   DB->>KS: sign entry with the derived key
-  Note over Auth,DB: No prompt per write. The derived key sits in the keystore unencrypted.
+  Note over Auth,DB: No prompt per write. The derived key sits in the keystore: unencrypted in IndexedDB by default, in memory only with createSessionKeystore().
 ```
 
 What a peer verifies: the assertion binds the DID's key to the derived key
@@ -60,21 +60,30 @@ sequenceDiagram
   participant KS as Session keystore (memory)
   participant DB as OrbitDB
 
-  alt sealed keystore key
+  alt sealed keystore key, first session
     App->>Prov: createIdentity({ useKeystoreDID, encryptKeystore, keystore })
+    Prov->>Prov: generate a random key, encrypt it (AES-GCM)
     Prov->>Auth: get() with PRF
+    Auth-->>Prov: PRF output → wrap, store the sealed key (localStorage)
+    Prov->>KS: addKey(did, the key, still unlocked)
+    Prov->>Auth: get() over publicKey + idSignature (stored and reused)
+    Auth-->>Prov: assertion = signatures.publicKey
+    Note over Prov,KS: Without PRF: not sealed, encryptionState says so. The verifier does not read the assertion for a keystore DID.
+  else sealed keystore key, later session
+    App->>Prov: createIdentity({ useKeystoreDID, encryptKeystore, keystore })
+    Prov->>Auth: get() with PRF, the stored input
     Auth-->>Prov: PRF output → unwrap the sealed key (localStorage)
     Prov->>KS: addKey(did, unlocked key)
-    Note over Prov,KS: Without PRF: not sealed, encryptionState says so.
   else worker signer
     App->>Auth: get() with PRF
     Auth-->>App: PRF output
     App->>W: deriveSigner(PRF output)
     W->>W: HKDF → Ed25519 key, kept here
-    W-->>App: public key → DID
+    W-->>App: public key
+    App->>App: DID from the public key
     App->>KS: createSessionKeystore({ signer })
     App->>Prov: createIdentity({ signer })
-    Prov->>W: sign(publicKey + idSignature)
+    Prov->>W: sign(publicKey + idSignature), no prompt
   end
   App->>DB: put()
   DB->>KS: sign entry
@@ -97,7 +106,7 @@ sequenceDiagram
   participant Auth as Authenticator
   participant DB as OrbitDB
 
-  App->>Prov: createWebAuthnVarsigIdentity({ credential })
+  App->>Prov: createWebAuthnVarsigIdentity({ credential }) makes the provider
   Prov->>Auth: get() over the id
   Auth-->>Prov: assertion → varsig
   Prov->>Auth: get() over publicKey + idSignature
@@ -180,7 +189,7 @@ sequenceDiagram
   App->>Store: vault (plain JSON, nothing secret in the clear)
 
   Note over App,B: Adding key B: vault open with A, B at the same computer
-  App->>B: createCredential() (registering B)
+  App->>B: WebAuthnDIDProvider.createCredential() (registering B)
   App->>B: readPrfOutput(credential B)
   B-->>App: PRF output B
   App->>App: addSlot(vault, vaultKey, slot B) → a new record
@@ -257,12 +266,13 @@ equals the identity's public key — then each entry's signature.
 | --------------- | -------------------------------------- | ---------------------- | -------------------------- | --------- |
 | Default         | 1 (+1 largeBlob write where supported) | 2                      | 0                          | 0         |
 | One touch       | 1                                      | 2 (PRF read, identity) | 1 (the application's read) | 0         |
-| Sealed keystore | 1 (+1)                                 | 2 (seal, unlock)       | 1                          | 0         |
+| Sealed keystore | 1 (+1)                                 | 2 (seal, identity)     | 1 (unlock)                 | 0         |
 | Worker signer   | 1 (+1)                                 | 1                      | 1                          | 0         |
 | Varsig          | 1 (+1)                                 | 2                      | 2                          | 1         |
 
 The demos count these at the WebAuthn API (`examples/shared/lib/prompt-counter.js`)
-and the suites assert them — except the one-touch row, which no demo shows.
+and the suites assert them — except the one-touch row, which no demo shows,
+and the sealed-keystore row, whose suite asserts only the worker signer.
 For it, `tests/prf-keys.test.js` asserts that the signing key costs no
 assertion beyond the application's own read, and
 `tests/vault-two-authenticators.test.js` that opening the vault and deriving

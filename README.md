@@ -384,16 +384,18 @@ sequenceDiagram
     alt PRF output
       Auth-->>Prov: PRF output
       Prov->>KS: addKey(DID, HKDF(PRF output, DID) gives secp256k1 or Ed25519)
-    else no PRF
-      Auth-->>Prov: no PRF result
+    else no PRF result, the assertion failed, or another passkey answered
+      Auth-->>Prov: nothing to derive from
       Note right of Prov: OrbitDB generates a random key. Stable on this device only.
     end
   end
-  alt identity signature stored (localStorage)
+  Note right of Prov: OrbitDB signs the id with that key (signatures.id), no prompt
+  alt identity proof stored for this key (localStorage, else memory)
     Prov->>Prov: reuse it
-  else first time on this device
-    Prov->>WebAuthn: get() over publicKey + idSignature
-    WebAuthn->>Auth: User verification
+    Note right of Prov: A first-format proof (before 0.14.0) is reused too, unless acceptLegacyProofs is false
+  else none stored, or a first-format proof the application refuses
+    Prov->>WebAuthn: get(), challenge "orbitdb-webauthn-did:v2:identity:" + SHA-256(credential id, publicKey + idSignature)
+    WebAuthn->>Auth: User verification (required)
     Auth-->>Prov: Assertion, becomes signatures.publicKey
   end
   Prov-->>App: Identity
@@ -403,7 +405,7 @@ sequenceDiagram
   DB->>KS: sign entry with the derived key
   KS-->>DB: Entry signature
 
-  Note over App,KS: No prompt per write. The derived key sits in OrbitDB's keystore unencrypted.
+  Note over App,KS: No prompt per write. The derived key sits in OrbitDB's keystore: unencrypted in IndexedDB by default, in memory only with createSessionKeystore().
 ```
 
 An application that reads the PRF output for keys of its own hands it over as
@@ -431,10 +433,11 @@ sequenceDiagram
   Auth-->>WebAuthn: Attestation
   WebAuthn-->>App: Credential
 
-  App->>Prov: createIdentity({ useKeystoreDID, encryptKeystore })
+  App->>Prov: createIdentity({ useKeystoreDID, keystore, encryptKeystore })
+  Note right of Prov: Without keystore the provider ignores useKeystoreDID and takes the passkey's P-256 DID
   alt encryptKeystore, first session
     Prov->>Prov: generateSecretKey() gives sk
-    Prov->>Prov: generateKeyPair() gives a random Ed25519 key
+    Prov->>Prov: generateKeyPair() gives a random key of keystoreKeyType (secp256k1 by default, or Ed25519)
     Prov->>Prov: AES-GCM encrypt the private key with sk
     alt prf (the default)
       Prov->>WebAuthn: get() with PRF
@@ -446,7 +449,7 @@ sequenceDiagram
         Prov->>KS: addKey(did, the unlocked key)
       else no PRF
         Auth-->>Prov: no PRF result
-        Note right of Prov: Nothing is sealed. encryptionState is { enabled false, reason prf-unavailable }
+        Note right of Prov: Nothing is sealed, so the next session tries again. encryptionState is { enabled false, reason prf-unavailable }
         Prov->>KS: getKey(), or add a generated key
       end
     else largeBlob
@@ -463,19 +466,39 @@ sequenceDiagram
     else hmac-secret
       Prov->>WebAuthn: get() with hmac-secret
       WebAuthn->>Auth: User verification
-      Auth-->>Prov: HMAC output
-      Prov->>Prov: wrap sk with it
-      Prov->>LS: sealed key, wrapped sk
-      Prov->>KS: addKey(did, the unlocked key)
+      alt HMAC output
+        Auth-->>Prov: HMAC output
+        Prov->>Prov: wrap sk with it
+        Prov->>LS: sealed key, wrapped sk, salt
+        Prov->>KS: addKey(did, the unlocked key)
+      else no output
+        Auth-->>Prov: no hmac-secret result
+        Note right of Prov: Throws. Nothing is stored.
+      end
     end
-  else encryptKeystore with prf, later session
-    Prov->>LS: load the sealed key
-    Prov->>WebAuthn: get() with PRF, the stored input
-    Auth-->>Prov: PRF output
-    Prov->>Prov: unwrap sk, then decrypt the key
-    Prov->>KS: addKey(did, the unlocked key)
+    Note right of Prov: The key is unlocked already: no second prompt in this session
+  else encryptKeystore, later session
+    Prov->>LS: load the sealed key and its method
+    Prov->>WebAuthn: get() by the stored method: PRF with the stored input, largeBlob read, or hmac-secret with the stored salt
+    WebAuthn->>Auth: User verification
+    alt output
+      Auth-->>Prov: PRF output, sk, or HMAC output
+      Prov->>Prov: unwrap sk, then decrypt the key
+      Prov->>KS: addKey(did, the unlocked key)
+    else no output
+      Auth-->>Prov: nothing
+      Note right of Prov: Throws: the sealed key stays shut
+    end
   else not encrypted
     Prov->>KS: getKey(), or add a generated key
+  end
+  alt identity proof stored (localStorage, else memory)
+    Prov->>Prov: reuse it
+  else first session
+    Prov->>WebAuthn: get(), labelled identity challenge as on the default path
+    WebAuthn->>Auth: User verification (required)
+    Auth-->>Prov: Assertion, becomes signatures.publicKey
+    Note right of Prov: Asked even though the verifier does not read it for a keystore DID: it checks that the DID's key is the identity's publicKey
   end
   Prov-->>App: Identity, DID = did:key of the keystore key
 
@@ -511,7 +534,9 @@ const identity = await identities.createIdentity({
 });
 ```
 
-Every session unlocks the sealed copy again (one passkey prompt). Without
+The first session costs two passkey prompts: one to seal the key, one for
+the identity proof, which is stored afterwards. Every later session unlocks
+the sealed copy again (one prompt). Without
 PRF the provider does not seal anything — it used to fall back to the
 credential id, which is not a secret — and reports
 `encryptionState: { enabled: false, reason: 'prf-unavailable' }`.
@@ -537,21 +562,24 @@ sequenceDiagram
   User->>App: Create varsig identity
   App->>Var: createWebAuthnVarsigIdentity({ credential })
   Var->>Var: id = did:key of the passkey's public key
-  Var->>WebAuthn: get() over the id
-  WebAuthn->>Auth: User verification
+  Var->>WebAuthn: get() over the id, label orbitdb-id:
+  WebAuthn->>Auth: User verification (preferred by default)
   Auth-->>WebAuthn: Assertion
-  WebAuthn-->>Var: Assertion, becomes signatures.id
-  Var->>WebAuthn: get() over publicKey + idSignature
-  WebAuthn->>Auth: User verification
+  WebAuthn-->>Var: Assertion
+  Var->>Var: encode varsig envelope, becomes signatures.id
+  Var->>WebAuthn: get() over publicKey + idSignature, label orbitdb-pubkey:
+  WebAuthn->>Auth: User verification (preferred by default)
   Auth-->>WebAuthn: Assertion
-  WebAuthn-->>Var: Assertion, becomes signatures.publicKey
+  WebAuthn-->>Var: Assertion
+  Var->>Var: encode varsig envelope, becomes signatures.publicKey
   Var-->>App: Identity
+  Note right of Var: Nothing is cached: every call asks twice and makes a new identity document
 
   User->>App: Add entry
   App->>DB: db.put()
   DB->>Var: sign(entry)
-  Var->>WebAuthn: get() over the entry
-  WebAuthn->>Auth: User verification
+  Var->>WebAuthn: get() over the entry, label orbitdb-entry:
+  WebAuthn->>Auth: User verification (preferred by default)
   Auth-->>WebAuthn: Assertion
   WebAuthn-->>Var: Assertion
   Var->>Var: encode varsig envelope

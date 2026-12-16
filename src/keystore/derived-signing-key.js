@@ -13,10 +13,13 @@
  * `createKey` generates a random secp256k1 key, so `publicKey` and
  * `signatures.id` differ on every device even for the same passkey — one
  * identity document per device. Seeding the keystore with a PRF-derived key
- * before OrbitDB asks for it makes all of that reproducible: the same passkey
- * yields the same document everywhere, so there is exactly one block to keep
- * retrievable and a device that loses its keystore reconstructs the identity
- * rather than minting another one.
+ * before OrbitDB asks for it makes the key reproducible: the same passkey
+ * yields the same `publicKey` and `signatures.id` everywhere, and a device
+ * that loses its keystore derives the same key again rather than minting
+ * another one. The document itself still differs per device:
+ * `signatures.publicKey` is a WebAuthn assertion, made fresh where no stored
+ * one exists, so each device holds a document of its own for the same key
+ * (which is why `withoutStaleIdentityCache` exists).
  *
  * Needs no change to `@orbitdb/core` — it only has to happen before
  * `getKey(id)` is called, which `getId()` is.
