@@ -1,9 +1,9 @@
 # Changes
 
-## Unreleased
+## 0.16.0
 
 A key handed to another person or device can be sealed so that a quantum computer does not open it
-later (#113).
+later (#113). And this repository's production audit passes again.
 
 ### Added
 

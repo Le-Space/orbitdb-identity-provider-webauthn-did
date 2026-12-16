@@ -944,7 +944,7 @@ import {
 
 ## Vault Hand-over Export
 
-Unreleased. Handing a secret to another person or device — a list key, a
+Since 0.16.0. Handing a secret to another person or device — a list key, a
 vault key — sealed so that only they open it, and so that a quantum computer
 later does not open it either (#113). Applications used to build this
 themselves with X25519; a quantum computer opens such a hand-over afterwards,
