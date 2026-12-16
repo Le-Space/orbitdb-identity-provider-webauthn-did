@@ -1,5 +1,26 @@
 # Changes
 
+## Unreleased
+
+A key handed to another person or device can be sealed so that a quantum computer does not open it
+later (#113).
+
+### Added
+
+- **`./vault/handover`: `deriveAgreementKey`, `sealFor`, `openSealed`** (#113). HPKE (RFC 9180),
+  base mode, with X-Wing (ML-KEM-768 + X25519, draft-connolly-cfrg-xwing-kem) as its KEM,
+  HKDF-SHA256 and AES-256-GCM. The reader derives an agreement key from the PRF output and
+  publishes its 1216-byte public half; a sender seals bytes to it under a `label` (HPKE `info`) and
+  a `slot` (associated data); the envelope `{ v: 2, kem: 'x-wing', enc, ct }` opens only for that
+  reader, label and slot. Any other version, version 1 (X25519) included, is refused. New error
+  codes `HANDOVER_MALFORMED`, `HANDOVER_UNSUPPORTED`, `HANDOVER_LOCKED`, `HANDOVER_KEY_INVALID`.
+
+  An entry of its own, because it needs packages: `@hpke/core` 1.10.1 and `@hpke/hybridkem-x-wing`
+  0.7.1, pinned exactly (with them `@hpke/common` and `mlkem`). `./vault` still imports no package,
+  and neither the main nor the standalone entry loads the hand-over. X-Wing passes the draft's
+  published test vectors. The private key is in JavaScript memory while it is used; see
+  `SECURITY.md`.
+
 ## 0.15.0
 
 An application that shares its relying party with another one – through WebAuthn related origins –

@@ -368,3 +368,138 @@ test.describe('the vault keeper with two security keys', () => {
     expect((await openWithKeeper(keyA, { create: false })).root).toBe(byA.root);
   });
 });
+
+/**
+ * A key handed from one passkey to another (#113): HPKE with X-Wing, in
+ * Chromium, from each authenticator's real PRF answer. B derives its agreement
+ * key and publishes the public half; A seals a list key to it; B opens it with
+ * a later touch, and nobody else does.
+ *
+ * The hand-over is its own entry (`./vault/handover`), loaded beside the
+ * library. The first time Vite meets hpke-js's packages it may reload the
+ * page to pre-bundle them; then the page is made again.
+ */
+test.describe('a key handed from one passkey to another', () => {
+  test.beforeEach(({ browserName }) => {
+    requireChromium(test, browserName);
+  });
+
+  const HANDOVER_URL = `/@fs${process.cwd().replace(/\\/g, '/')}/src/vault/handover.js`;
+  const INFO = 'handover-test/list-key-agreement/v2';
+  const WHERE = {
+    label: 'handover-test/list-key',
+    slot: 'list:zdpuTest/epoch:0',
+  };
+  const kind = KINDS[0];
+
+  /** A key whose page has the library and the hand-over entry loaded. */
+  async function handoverKey(context) {
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const page = await securityKey(context, kind);
+      const loaded = await page
+        .evaluate(async (url) => {
+          window.Handover = await import(url);
+          return Boolean(window.WebAuthnModule);
+        }, HANDOVER_URL)
+        .catch((error) => {
+          if (String(error).includes('Execution context was destroyed')) {
+            return false;
+          }
+          throw error;
+        });
+      if (loaded) return page;
+      await page.close();
+    }
+    throw new Error('The hand-over entry did not load');
+  }
+
+  /** Touch the key and derive its agreement key; the public half. */
+  function publicKeyOf(page) {
+    return page.evaluate(async (info) => {
+      const prfOutput = await window.WebAuthnModule.readPrfOutput(
+        window.credential
+      );
+      const { publicKey } = await window.Handover.deriveAgreementKey(
+        prfOutput,
+        info
+      );
+      return Array.from(publicKey);
+    }, INFO);
+  }
+
+  /** Touch the key, derive its agreement key again, open the envelope. */
+  function openAs(page, envelope, where) {
+    return page.evaluate(
+      async ({ envelope, where, info }) => {
+        const H = window.Handover;
+        const prfOutput = await window.WebAuthnModule.readPrfOutput(
+          window.credential
+        );
+        try {
+          const bytes = await H.openSealed(
+            envelope,
+            await H.deriveAgreementKey(prfOutput, info),
+            where
+          );
+          return {
+            opened: Array.from(bytes, (b) =>
+              b.toString(16).padStart(2, '0')
+            ).join(''),
+          };
+        } catch (error) {
+          return { refused: error.code ?? error.name };
+        }
+      },
+      { envelope, where, info: INFO }
+    );
+  }
+
+  test('A seals a list key to B; B opens it with a later touch, A and a stranger cannot', async ({
+    context,
+  }) => {
+    test.setTimeout(120000);
+    const keyA = await handoverKey(context);
+    const keyB = await handoverKey(context);
+    const stranger = await handoverKey(context);
+    await register(keyA, 'Key A', kind);
+    await register(keyB, 'Key B', kind);
+    await register(stranger, 'Not ours', kind);
+
+    // B publishes its public key; another touch derives the same one.
+    const publicB = await publicKeyOf(keyB);
+    expect(publicB).toHaveLength(1216);
+    expect(await publicKeyOf(keyB)).toEqual(publicB);
+
+    // A seals a fresh list key to it. The envelope is plain JSON.
+    const { envelope, secret } = await keyA.evaluate(
+      async ({ publicB, where }) => {
+        const listKey = crypto.getRandomValues(new Uint8Array(32));
+        const envelope = await window.Handover.sealFor(
+          listKey,
+          Uint8Array.from(publicB),
+          where
+        );
+        return {
+          envelope,
+          secret: Array.from(listKey, (b) =>
+            b.toString(16).padStart(2, '0')
+          ).join(''),
+        };
+      },
+      { publicB, where: WHERE }
+    );
+    expect(envelope).toMatchObject({ v: 2, kem: 'x-wing' });
+    expect(JSON.stringify(envelope)).not.toContain(secret);
+
+    expect(await openAs(keyB, envelope, WHERE)).toEqual({ opened: secret });
+    expect(await openAs(keyA, envelope, WHERE)).toEqual({
+      refused: 'HANDOVER_LOCKED',
+    });
+    expect(await openAs(stranger, envelope, WHERE)).toEqual({
+      refused: 'HANDOVER_LOCKED',
+    });
+    expect(
+      await openAs(keyB, envelope, { ...WHERE, slot: 'list:zdpuTest/epoch:1' })
+    ).toEqual({ refused: 'HANDOVER_LOCKED' });
+  });
+});

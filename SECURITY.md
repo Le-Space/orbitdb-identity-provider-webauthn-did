@@ -83,6 +83,32 @@ Two things decide whether that means anything at rest:
 During an unlocked session the private key is in page memory in every
 option but varsig.
 
+### Hand-over (`./vault/handover`)
+
+A secret handed to another person or device is sealed with HPKE (RFC 9180)
+and X-Wing, a hybrid of ML-KEM-768 and X25519 (#113): a copy kept today does
+not open once a quantum computer exists, unless both halves are broken.
+
+- **Dependencies.** This is the one place the package uses third-party
+  cryptography: `@hpke/core` and `@hpke/hybridkem-x-wing` (hpke-js), pinned
+  exactly, which bring `@hpke/common` and `mlkem`. We have not audited them.
+  `tests/vault-handover.test.js` checks X-Wing against the published test
+  vectors of draft-connolly-cfrg-xwing-kem-11; it checks the output, not
+  side channels.
+- **A draft.** X-Wing is an Internet-Draft, not yet an RFC. Envelopes say
+  `v: 2, kem: 'x-wing'`; should the final KEM differ, it gets a version of
+  its own, and version 2 stays readable.
+- **Key in JavaScript memory.** The agreement key's private half (a 32-byte
+  seed) is in page memory while it is derived and while an envelope opens;
+  X-Wing runs in JavaScript, which promises nothing about constant time. Only
+  HKDF and AES-GCM run through WebCrypto. Anyone who can run script in the
+  page can take it, as with every key here but varsig's.
+- **No way back.** Envelopes of any other version, an application's own
+  X25519 envelope (version 1) included, are refused.
+- **Old hand-overs stay exposed.** What was handed over with X25519 alone
+  stays openable by a quantum computer, wherever a copy is kept. Nothing
+  re-seals it.
+
 ### Identity Metadata Recovery
 
 Discoverable passkeys can identify a credential during authentication, but
@@ -113,6 +139,8 @@ as a replacement for authenticator-backed key protection.
   production deployments.
 - Do not log private keys, PRF seeds, decrypted keystore archives, or raw secret
   key material.
+- Hand a key to another person or device with `./vault/handover`, not with
+  X25519 of your own.
 - Review browser storage behavior for your deployment, especially if using
   localStorage fallback recovery.
 

@@ -302,7 +302,7 @@ jobs:
           mkdir -p /tmp/pkgtest && cd /tmp/pkgtest
           npm init -y > /dev/null
           npm install /tmp/pkg/*.tgz
-          for sub in standalone keystore verification; do
+          for sub in standalone keystore vault vault/handover verification; do
             node --input-type=module -e "
               const m = await import('@le-space/orbitdb-identity-provider-webauthn-did/$sub');
               const n = Object.keys(m).length;

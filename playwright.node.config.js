@@ -41,6 +41,7 @@ export default defineConfig({
     'vault-keeper.test.js',
     'vault-generation.test.js',
     'vault-entry.test.js',
+    'vault-handover.test.js',
     'webauthn-authenticator-type.test.js',
     'secret-signer.test.js',
     'stale-identity-cache.test.js',

@@ -75,6 +75,37 @@ test('only the files that act on import are marked as having side effects', () =
   }
 });
 
+test('the ./vault/handover entry imports the two hpke-js packages and no other', () => {
+  // The one place the vault needs packages (#113): HPKE and X-Wing, pinned
+  // exactly. Everything else it loads is the vault's own.
+  const entry = pkg.exports['./vault/handover'];
+  expect(entry).toEqual({
+    types: './types/vault-handover.d.ts',
+    import: './src/vault/handover.js',
+  });
+  const { files, packages } = importGraph(entry.import);
+  expect(packages.sort()).toEqual(['@hpke/core', '@hpke/hybridkem-x-wing']);
+  for (const name of packages) {
+    expect(pkg.dependencies[name]).toMatch(/^\d+\.\d+\.\d+$/);
+  }
+  expect(files.some((f) => /provider|identity|keystore\/index/.test(f))).toBe(
+    false
+  );
+  for (const marked of pkg.sideEffects) {
+    expect(files).not.toContain(marked.slice(2));
+  }
+});
+
+test('nothing else loads the hand-over: not ./vault, not the main entry', () => {
+  for (const entry of [
+    './src/vault/index.js',
+    './src/index.js',
+    './src/standalone/index.js',
+  ]) {
+    expect(importGraph(entry).files).not.toContain('src/keystore/handover.js');
+  }
+});
+
 test('the walk sees a package import where there is one', () => {
   // The main entry imports OrbitDB's companions; the walk has to notice.
   expect(importGraph('src/index.js').packages.length).toBeGreaterThan(0);
@@ -107,4 +138,21 @@ test('the ./vault entry offers the vault, its keeper and the PRF keys', async ()
     expect(main[name]).toBe(vault[name]);
     expect(standalone[name]).toBe(vault[name]);
   }
+});
+
+test('the ./vault/handover entry offers sealing for one reader, and nothing more', async () => {
+  const handover = await import('../src/vault/handover.js');
+  expect(Object.keys(handover).sort()).toEqual(
+    [
+      'AGREEMENT_PUBLIC_KEY_BYTES',
+      'HANDOVER_KEM',
+      'HANDOVER_VERSION',
+      'VaultError',
+      'deriveAgreementKey',
+      'openSealed',
+      'sealFor',
+    ].sort()
+  );
+  const vault = await import('../src/vault/index.js');
+  expect(handover.VaultError).toBe(vault.VaultError);
 });

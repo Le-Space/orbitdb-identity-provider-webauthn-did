@@ -11,7 +11,7 @@
 > - **Not safe:** a key handed to another person or device. Applications build that on top of this package with X25519, and a quantum computer opens such a hand-over afterwards, from copies kept today.
 > - **A different problem:** signatures (the passkey's P-256, the entry-signing key). They can be forged once such a computer exists, but nothing signed today becomes readable.
 >
-> The roadmap moves the hand-over to a hybrid of X25519 and ML-KEM-768 in `./vault`.
+> `./vault/handover` (unreleased) seals a hand-over with HPKE and X-Wing, a hybrid of ML-KEM-768 and X25519. Hand-overs already made with X25519 stay exposed. See [docs/API.md](docs/API.md#vault-hand-over-export).
 
 This package provides:
 

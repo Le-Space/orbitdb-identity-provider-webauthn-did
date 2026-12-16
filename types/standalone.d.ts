@@ -555,7 +555,11 @@ export type VaultErrorCode =
   | 'VAULT_STORE_UNREADABLE'
   | 'VAULT_SLOT_REMOVED'
   | 'VAULT_SLOT_IN_USE'
-  | 'VAULT_SUPERSEDED';
+  | 'VAULT_SUPERSEDED'
+  | 'HANDOVER_MALFORMED'
+  | 'HANDOVER_UNSUPPORTED'
+  | 'HANDOVER_LOCKED'
+  | 'HANDOVER_KEY_INVALID';
 
 /** The authenticator answered without a PRF output; nothing stands in for it. */
 export class PrfUnavailableError extends Error {
