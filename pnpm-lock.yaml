@@ -10,6 +10,7 @@ overrides:
   iso-web: ^3.1.2
   iso-webauthn-varsig: npm:@le-space/iso-webauthn-varsig@^0.3.0
   conf>ajv: ^8.18.0
+  conf>semver: ^7.8.6
   ajv>fast-uri: ^3.1.9
   '@libp2p/crypto@<5.1.22': 5.1.22
 
@@ -3235,6 +3236,11 @@ packages:
     engines: {node: '>=10'}
     hasBin: true
 
+  semver@7.8.6:
+    resolution: {integrity: sha512-9lpSSU4Mly3mrtruwLs1eLK6+gzbzqeBFwRNjIjE+9LuDpWdYctrQlQ3ej1Ilgi7gknpsTRnPoLP8DpCHqHIJw==}
+    engines: {node: '>=10'}
+    hasBin: true
+
   send@0.19.2:
     resolution: {integrity: sha512-VMbMxbDeehAxpOtWJXlcUS5E8iXh6QmN+BkRX1GARS3wRaXEEgzCcB10gTQazO42tpNIya8xIyNx8fll1OFPrg==}
     engines: {node: '>= 0.8.0'}
@@ -6058,7 +6064,7 @@ snapshots:
       dot-prop: 10.1.0
       env-paths: 3.0.0
       json-schema-typed: 8.0.2
-      semver: 7.7.3
+      semver: 7.8.6
       uint8array-extras: 1.5.0
 
   connect@3.7.0:
@@ -7991,6 +7997,8 @@ snapshots:
   semver@6.3.1: {}
 
   semver@7.7.3: {}
+
+  semver@7.8.6: {}
 
   send@0.19.2:
     dependencies:
