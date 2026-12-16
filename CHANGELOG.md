@@ -1,5 +1,16 @@
 # Changes
 
+## Unreleased
+
+### Repository
+
+- **The production audit passes again.** GHSA-rfgr-cjwv-66j6 (CVE-2026-137201, moderate),
+  published on 2026-12-15, is a regular expression denial of service in `semver`'s range parsing
+  from 7.0.0 up to 7.8.5. It sits on `iso-web > iso-kv > conf > semver`, where the lockfile had
+  7.7.3. The scoped override `conf>semver` (`^7.8.6`, inside the `^7.7.2` that conf 15 asks for)
+  moves it to 7.8.6; no other package moves. It steers this repository's own install; an
+  application resolves `semver` for itself, and conf's range already admits the fixed version.
+
 ## 0.15.0
 
 An application that shares its relying party with another one – through WebAuthn related origins –
